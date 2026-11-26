@@ -1,5 +1,4 @@
 #include <vnm_plot/rhi/chrome_renderer.h>
-#include "grid_helpers.h"
 #include "horizontal_grid.h"
 #include <vnm_plot/rhi/primitive_renderer.h>
 #include <vnm_plot/rhi/text_renderer.h>
@@ -7,6 +6,7 @@
 #include <vnm_plot/core/constants.h>
 #include <vnm_plot/core/plot_config.h>
 #include <vnm_plot/core/time_grid.h>
+#include <vnm_plot/core/value_grid.h>
 #include <vnm_plot/core/algo.h>
 #include <vnm_plot/core/time_units.h>
 #include "lcd_policy.h"
@@ -20,9 +20,6 @@
 #include <vector>
 
 namespace vnm::plot {
-using detail::get_shift;
-using detail::k_cell_span_max_factor;
-using detail::k_cell_span_min_factor;
 using detail::k_grid_line_alpha_base;
 using detail::k_preview_band_max_px;
 using detail::k_preview_min_window_px;
@@ -74,38 +71,6 @@ void draw_horizontal_grid(
 }
 
 } // anonymous namespace
-
-grid_layer_params_t Chrome_renderer::calculate_grid_params(
-    double min,
-    double max,
-    double pixel_span,
-    double font_px)
-{
-    grid_layer_params_t levels;
-    const double range = max - min;
-    if (!(range > 0.0) || !(pixel_span > 0.0)) {
-        return levels;
-    }
-
-    double step = 0.0;
-    int idx = 0;
-    detail::select_decade_step(range, step, idx);
-
-    const double cell_span_min = font_px * k_cell_span_min_factor;
-    const double fade_den      = std::max<double>(1e-6, font_px * (k_cell_span_max_factor - k_cell_span_min_factor));
-    const double px_per_unit   = pixel_span / range;
-
-    while (levels.count < grid_layer_params_t::k_max_levels && step * px_per_unit >= cell_span_min) {
-        const float  spacing_px  = static_cast<float>(step * px_per_unit);
-        const double shift_units = get_shift(step, min);
-        detail::append_grid_level(levels, spacing_px,
-            static_cast<float>(pixel_span - shift_units * px_per_unit), cell_span_min, fade_den);
-
-        step /= detail::decade_step_factor(--idx);
-    }
-
-    return levels;
-}
 
 void Chrome_renderer::render_grid_and_backgrounds(
     const frame_context_t& ctx,
@@ -168,7 +133,7 @@ void Chrome_renderer::render_grid_and_backgrounds(
     const glm::vec2 main_size{float(pl.usable_width), float(pl.usable_height)};
     const glm::vec2 main_origin = to_gl_origin(ctx, main_top_left, main_size);
 
-    const grid_layer_params_t vertical_levels = calculate_grid_params(
+    const grid_layer_params_t vertical_levels_gl = build_value_grid_layers(
         double(ctx.v0),
         double(ctx.v1),
         pl.usable_height,
@@ -196,7 +161,7 @@ void Chrome_renderer::render_grid_and_backgrounds(
             "build_time_steps_covering() subdivision levels to exact multiples.");
     }
 
-    const grid_layer_params_t vertical_levels_gl = flip_grid_levels_y(vertical_levels, main_size.y);
+    const grid_layer_params_t vertical_levels = flip_grid_levels_y(vertical_levels_gl, main_size.y);
 
     if (grid_visibility > 0.0 && !explicit_horizontal_ticks) {
         prims.draw_grid_shader(

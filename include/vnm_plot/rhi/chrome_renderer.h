@@ -30,14 +30,6 @@ public:
 
     // Draws preview handles and dimming overlay.
     void render_preview_overlay(const frame_context_t& ctx, Primitive_renderer& prims);
-
-private:
-    // Helper to compute grid layer parameters for vertical axis
-    grid_layer_params_t calculate_grid_params(
-        double                 min,
-        double                 max,
-        double                 pixel_span,
-        double                 font_px);
 };
 
 } // namespace vnm::plot

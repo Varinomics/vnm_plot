@@ -189,6 +189,17 @@ inline int trim_trailing_zero_decimals(const std::vector<double>& values, int di
 // Grid Alignment
 // -----------------------------------------------------------------------------
 
+inline double scaled_grid_remainder(double value, double scale, double period)
+{
+    const double scaled = value * scale;
+    double remainder = std::fmod(scaled, period);
+    if (scale != 1.0) {
+        const double roundoff = std::fma(value, scale, -scaled);
+        remainder = std::fmod(remainder + roundoff, period);
+    }
+    return remainder;
+}
+
 // Compute phase shift for grid lines to align nicely with a minimum value.
 inline double get_shift(double section_size, double minval)
 {
@@ -196,38 +207,17 @@ inline double get_shift(double section_size, double minval)
         return 0.0;
     }
 
-    double a = std::floor(std::log10(std::fabs(section_size)));
-    if (!std::isfinite(a)) {
-        return 0.0;
-    }
-
+    // Normalize fractional decimal steps when the scaled coordinate fits.
     double m = 1.0;
-    if (a < 0.0) {
-        m = std::pow(10.0, -a);
-        if (!std::isfinite(m) || !(m > 0.0)) {
-            return 0.0;
+    if (section_size < 1.0) {
+        const double scale = std::pow(10.0, -std::floor(std::log10(section_size)));
+        if (std::isfinite(scale) && std::isfinite(minval * scale)) {
+            m = scale;
         }
     }
 
-    const double denom      = section_size * m;
-    const double scaled_min = minval * m;
-    if (!(denom > 0.0) || !std::isfinite(denom) || !std::isfinite(scaled_min)) {
-        return 0.0;
-    }
-
-    const double numerator = denom - scaled_min + denom;
-    if (!std::isfinite(numerator)) {
-        return 0.0;
-    }
-
-    double ret = std::fmod(numerator, denom);
-    if (!std::isfinite(ret)) {
-        return 0.0;
-    }
-    ret /= m;
-    if (!std::isfinite(ret)) { return 0.0;          }
-    if (ret < 0)             { ret += section_size; }
-    return std::isfinite(ret) ? ret : 0.0;
+    const double shift = scaled_grid_remainder(-minval, m, section_size * m) / m;
+    return shift < 0.0 ? shift + section_size : shift;
 }
 
 // -----------------------------------------------------------------------------

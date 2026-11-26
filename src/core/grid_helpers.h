@@ -7,6 +7,8 @@
 
 namespace vnm::plot::detail {
 
+inline constexpr int k_unit_decade_index = 16;
+
 inline int decade_step_factor(int index)
 {
     return (index & 1) ? 2 : 5;
@@ -15,7 +17,7 @@ inline int decade_step_factor(int index)
 inline void select_decade_step(double range, double& step, int& index)
 {
     step = 1.0;
-    index = 16;
+    index = k_unit_decade_index;
     double probe = 0.0;
     for (; (probe = step * decade_step_factor(index)) < range; ++index) {
         step = probe;
@@ -24,6 +26,8 @@ inline void select_decade_step(double range, double& step, int& index)
         step = probe;
     }
 }
+
+double get_decade_shift(double step, int index, double min_value);
 
 inline void append_grid_level(
     grid_layer_params_t& levels,

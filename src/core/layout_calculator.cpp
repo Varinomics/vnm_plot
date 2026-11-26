@@ -22,7 +22,6 @@ namespace vnm::plot {
 using detail::any_fractional_at_precision;
 using detail::build_time_steps_covering;
 using detail::find_time_step_start_index;
-using detail::get_shift;
 using detail::k_text_margin_px;
 using detail::trim_trailing_zero_decimals;
 
@@ -517,7 +516,7 @@ Layout_calculator::result_t Layout_calculator::calculate(const parameters_t& par
                     profiler,
                     "renderer.frame.calculate_layout.impl.cache_miss.pass1.vertical_axis.iter_prep");
                 level.clear();
-                shift  = get_shift(step, double(params.v_min));
+                shift  = detail::get_decade_shift(step, i, double(params.v_min));
                 extend = step;
                 j_min  = static_cast<int>(std::ceil((-extend - shift) / step - 1e-9));
                 j_max  = static_cast<int>(std::floor((v_span + extend - shift) / step + 1e-9));
