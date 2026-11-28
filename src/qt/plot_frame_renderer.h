@@ -29,6 +29,7 @@ struct Plot_render_snapshot
     int                    visible_info_flags      = k_visible_info_none;
     std::string            info_text;
     double                 adjusted_font_px        = 10.0;
+    double                 item_width_dip          = 0.0;
     double                 base_label_height_px    = 14.0;
     double                 adjusted_preview_height = 0.0;
     double                 vbar_width_pixels       = 0.0;

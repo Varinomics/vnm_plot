@@ -36,6 +36,7 @@ struct frame_context_t
 
     int            win_w = 0;
     int            win_h = 0;
+    float          pixels_per_dip = 1.0f;
 
     glm::mat4 pmv{1.0f};
 

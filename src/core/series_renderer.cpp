@@ -1696,7 +1696,7 @@ void Series_renderer::prepare(
                     area_fill_alpha);
                 const float draw_line_width_px = planned_draw.stack_sum_overlay
                     ? line_width_px + stack_sum_width_extra_px
-                    : line_width_px;
+                    : std::max(line_width_px, draw_state.series->minimum_line_width_dip * ctx.pixels_per_dip);
                 if (rhi_prepare_series_primitive(
                         ctx, planned_draw.primitive_style, view_state, window, draw_color, draw_line_width_px,
                         point_diameter_px, planned_draw.stack_sum_overlay, &prepared_segment_spans))

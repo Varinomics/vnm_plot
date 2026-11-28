@@ -386,6 +386,9 @@ Plot_frame_result Plot_frame_renderer::render(
     ctx.t_available_max = snapshot.data_cfg.t_available_max;
     ctx.win_w           = win_w;
     ctx.win_h           = win_h;
+    if (snapshot.item_width_dip > 0.0) {
+        ctx.pixels_per_dip = static_cast<float>(win_w / snapshot.item_width_dip);
+    }
     // Pixel-space ortho with origin at top-left. QRhi's correction matrix
     // adapts it to the active backend's clip-space conventions.
     const glm::mat4 pixel_ortho = glm::ortho(

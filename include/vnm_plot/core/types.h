@@ -959,6 +959,8 @@ struct series_data_t
     Empty_window_behavior              empty_window_behavior = Empty_window_behavior::DRAW_NOTHING;
     Nonfinite_sample_policy            nonfinite_policy      = Nonfinite_sample_policy::BREAK_SEGMENT;
     glm::vec4                          color                 = glm::vec4(0.16f, 0.45f, 0.64f, 1.0f);
+    // A declared minimum for this series' line stroke in logical pixels.
+    float                              minimum_line_width_dip = 0.0f;
     std::string                        series_label;
     // Non-zero values opt ordinary series into one cumulative stack. Zero
     // preserves independent rendering. Members are ordered bottom-to-top by
