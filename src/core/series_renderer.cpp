@@ -8,6 +8,7 @@
 #include <vnm_plot/rhi/qrhi_series_layer.h>
 #include <vnm_plot/rhi/series_data.h>
 #include "rhi_helpers.h"
+#include "line_crossings.h"
 #include "series_window_planner.h"
 
 #include <glm/gtc/type_ptr.hpp>
@@ -337,9 +338,13 @@ struct Series_renderer::vbo_view_state_t::rhi_buffers_t
     srb_entry_t                    line_srb;
     srb_entry_t                    stack_sum_line_srb;
     srb_entry_t                    area_fill_srb;
+    std::array<srb_entry_t, 2>     crossing_srbs;
 
-    srb_entry_t& bindings_for(Display_style style, bool stack_sum_overlay)
+    srb_entry_t& bindings_for(Display_style style, bool stack_sum_overlay, int tint_binding)
     {
+        if (tint_binding) {
+            return crossing_srbs[tint_binding - 1];
+        }
         if (style == Display_style::DOTS) {
             return dots_srb;
         }
@@ -538,6 +543,7 @@ struct Series_renderer::rhi_state_t
         Display_style              primitive_style   = Display_style::LINE;
         vbo_view_state_t*          view_state        = nullptr;
         bool                       stack_sum_overlay = false;
+        std::vector<detail::line_tint_clip_t> tint_clips;
         glm::vec4                  draw_color{};
         float                      line_width_px     = 0.0f;
         // Built-in LINE/AREA strips, computed once in prepare and reused by the
@@ -1858,6 +1864,82 @@ void Series_renderer::prepare(
         }
     }
 
+    // Pair the actual prepared LINE windows, after both series have chosen their drawable spans.
+    const auto eligible = [](const auto& command) {
+        return command.kind == rhi_state_t::prepared_draw_command_t::kind_t::BUILTIN &&
+            command.primitive_style == Display_style::LINE && command.view_kind == Series_view_kind::MAIN &&
+            !command.stack_sum_overlay && !command.window.stacked && !command.window.synthetic_hold_count &&
+            command.window.interpolation == Series_interpolation::LINEAR;
+    };
+    const auto vertices = [&](const auto& command) {
+        std::vector<detail::crossing_vertex_t> result;
+        const auto& w = command.window;
+        const float t0 = detail::to_view_seconds(w.t_min_ns, w.t_origin_ns);
+        const float t1 = detail::to_view_seconds(w.t_max_ns, w.t_origin_ns);
+        const float dt = std::max(t1 - t0, 1e-30f);
+        const float dv = std::max(w.v_max - w.v_min, 1e-30f);
+        result.reserve(w.gpu_count);
+        for (const auto& span : command.view_state->line_draw_spans) {
+            bool start = true;
+            for (std::size_t i = 0; i < span.gpu_count; ++i) {
+                const auto& sample = command.view_state->staging[span.gpu_first + i];
+                float x = w.width_px * (sample.t_rel - t0) / dt;
+                float y = w.height_px * (1.0f - (sample.y - w.v_min) / dv) + w.y_offset_px;
+                if (ctx.config && ctx.config->snap_lines_to_pixels) {
+                    x = std::floor(x) + 0.5f;
+                    y = std::floor(y) + 0.5f;
+                }
+                if (!std::isfinite(x) || !std::isfinite(y)) {
+                    start = true;
+                    continue;
+                }
+                result.push_back({sample.t_rel, sample.y, x, y, span.line_first + i, start});
+                start = false;
+            }
+        }
+        return result;
+    };
+    for (auto& fast : m_rhi_state->prepared_draws) {
+        const auto* appearance = dynamic_cast<const rhi_series_data_t*>(fast.series.get());
+        if (!appearance || !appearance->crossing_tint || !eligible(fast)) {
+            continue;
+        }
+        const auto& tint = *appearance->crossing_tint;
+        auto peer = std::find_if(m_rhi_state->prepared_draws.begin(), m_rhi_state->prepared_draws.end(),
+            [&](const auto& c) { return c.series_id == tint.reference_series_id && eligible(c); });
+        if (peer == m_rhi_state->prepared_draws.end() || &*peer == &fast || !peer->tint_clips.empty() ||
+            !fast.tint_clips.empty() || !std::isfinite(tint.maximum_sample_gap_seconds) ||
+            tint.maximum_sample_gap_seconds <= 0 || fast.window.t_origin_ns != peer->window.t_origin_ns ||
+            fast.window.t_min_ns != peer->window.t_min_ns || fast.window.t_max_ns != peer->window.t_max_ns ||
+            fast.window.v_min != peer->window.v_min || fast.window.v_max != peer->window.v_max) {
+            continue;
+        }
+        auto clips = detail::line_crossing_clips(vertices(fast), vertices(*peer),
+            tint.maximum_sample_gap_seconds, 7.0 * ctx.pixels_per_dip,
+            static_cast<int>(fast.window.width_px), static_cast<int>(fast.window.height_px));
+        const auto prepare_tint = [&](auto& command, std::vector<detail::line_tint_clip_t>& regions) {
+            for (int binding : {1, 2}) {
+                const auto direction = [binding](const auto& clip) { return clip.binding == binding; };
+                if (std::none_of(regions.begin(), regions.end(), direction)) {
+                    continue;
+                }
+                auto color = binding == 1 ? tint.rising_color : tint.falling_color;
+                color.a *= command.window.window_alpha;
+                const auto previous_bytes = command.view_state->last_uniform_upload_bytes;
+                const auto previous_count = command.view_state->last_uniform_upload_count;
+                if (!rhi_prepare_series_primitive(ctx, Display_style::LINE, *command.view_state,
+                    command.window, color, command.line_width_px, 0.0f, false, nullptr, binding)) {
+                    std::erase_if(regions, direction);
+                }
+                frame_uniform_upload_bytes += command.view_state->last_uniform_upload_bytes - previous_bytes;
+                frame_uniform_upload_count += command.view_state->last_uniform_upload_count - previous_count;
+            }
+            command.tint_clips = std::move(regions);
+        };
+        prepare_tint(fast, clips.fast);
+        prepare_tint(*peer, clips.slow);
+    }
+
     // The unique insertion_order breaks all ties, so stability adds no ordering guarantee.
     std::sort(
         m_rhi_state->prepared_draws.begin(),
@@ -2093,6 +2175,11 @@ void Series_renderer::render(
                     command.window,
                     command.stack_sum_overlay,
                     command.builtin_segment_spans);
+                for (const auto& clip : command.tint_clips) {
+                    ctx.cb->setScissor(QRhiScissor(clip.x, ctx.win_h - clip.top - clip.height, clip.width, clip.height));
+                    rhi_record_series_primitive(ctx, Display_style::LINE, *command.view_state,
+                        command.window, false, command.builtin_segment_spans, &clip);
+                }
             }
             continue;
         }
@@ -2360,7 +2447,8 @@ bool Series_renderer::rhi_prepare_series_primitive(
     float                                          line_width_px,
     float                                          point_diameter_px,
     bool                                           stack_sum_overlay,
-    std::vector<detail::builtin_segment_span_t>*   out_segment_spans)
+    std::vector<detail::builtin_segment_span_t>*   out_segment_spans,
+    int                                            tint_binding)
 {
     QRhi* rhi = ctx.rhi;
     QRhiResourceUpdateBatch* updates = ctx.rhi_updates;
@@ -2434,7 +2522,7 @@ bool Series_renderer::rhi_prepare_series_primitive(
         return true;
     };
 
-    auto& primary_srb_entry = view_state.rhi->bindings_for(primitive_style, stack_sum_overlay);
+    auto& primary_srb_entry = view_state.rhi->bindings_for(primitive_style, stack_sum_overlay, tint_binding);
     if (!ensure_ubo(primary_srb_entry)) {
         return false;
     }
@@ -2795,7 +2883,8 @@ void Series_renderer::rhi_record_series_primitive(
     const sample_window_t& window,
     bool                   stack_sum_overlay,
     const std::vector<detail::builtin_segment_span_t>&
-                           segment_spans)
+                           segment_spans,
+    const detail::line_tint_clip_t* tint)
 {
     QRhiCommandBuffer* cb = ctx.cb;
     if (!cb) {
@@ -2823,7 +2912,7 @@ void Series_renderer::rhi_record_series_primitive(
         return;
     }
 
-    auto& srb_entry = view_state.rhi->bindings_for(primitive_style, stack_sum_overlay);
+    auto& srb_entry = view_state.rhi->bindings_for(primitive_style, stack_sum_overlay, tint ? tint->binding : 0);
     if (!srb_entry.srb) {
         return;
     }
@@ -2890,11 +2979,7 @@ void Series_renderer::rhi_record_series_primitive(
             return;
         }
         QRhiBuffer* const win = view_state.rhi->line_window_vbo.get();
-        for (const auto& line_span : view_state.line_draw_spans) {
-            if (line_span.line_count < 2) {
-                continue;
-            }
-            const std::size_t offset0        = line_span.line_first;
+        const auto draw_segments = [&](std::size_t offset0, std::size_t segments) {
             std::size_t       offset1        = 0;
             std::size_t       offset2        = 0;
             std::size_t       offset3        = 0;
@@ -2903,14 +2988,14 @@ void Series_renderer::rhi_record_series_primitive(
             quint32           qrhi_offset2   = 0;
             quint32           qrhi_offset3   = 0;
             quint32           instance_count = 0;
-            if (!detail::checked_size_add( line_span.line_first, 1u, offset1)             ||
-                !detail::checked_size_add( line_span.line_first, 2u, offset2)             ||
-                !detail::checked_size_add( line_span.line_first, 3u, offset3)             ||
+            if (!detail::checked_size_add( offset0, 1u, offset1)             ||
+                !detail::checked_size_add( offset0, 2u, offset2)             ||
+                !detail::checked_size_add( offset0, 3u, offset3)             ||
                 !detail::qrhi_buffer_offset( offset0, sizeof(gpu_sample_t), qrhi_offset0) ||
                 !detail::qrhi_buffer_offset( offset1, sizeof(gpu_sample_t), qrhi_offset1) ||
                 !detail::qrhi_buffer_offset( offset2, sizeof(gpu_sample_t), qrhi_offset2) ||
                 !detail::qrhi_buffer_offset( offset3, sizeof(gpu_sample_t), qrhi_offset3) ||
-                !detail::to_qrhi_count( line_span.line_count - 1u, instance_count))
+                !detail::to_qrhi_count( segments, instance_count))
             {
                 return;
             }
@@ -2925,8 +3010,18 @@ void Series_renderer::rhi_record_series_primitive(
 #if defined(VNM_PLOT_ENABLE_TEST_HOOKS)
             ++view_state.last_recorded_line_span_count;
             view_state.last_recorded_line_segment_count +=
-                line_span.line_count - 1u;
+                segments;
 #endif
+        };
+        if (tint) {
+            draw_segments(tint->offset, tint->segments);
+        }
+        else {
+            for (const auto& line_span : view_state.line_draw_spans) {
+                if (line_span.line_count >= 2) {
+                    draw_segments(line_span.line_first, line_span.line_count - 1u);
+                }
+            }
         }
     }
 }

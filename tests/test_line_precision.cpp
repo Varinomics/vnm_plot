@@ -4,6 +4,7 @@
 
 #include <vnm_plot/core/access_policy.h>
 #include <vnm_plot/core/plot_config.h>
+#include <vnm_plot/rhi/series_data.h>
 #include <vnm_plot/rhi/series_renderer.h>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -69,7 +70,8 @@ public:
         std::vector<sample_t> samples,
         double width = 1.0,
         bool snap = false,
-        plot::Series_interpolation interpolation = plot::Series_interpolation::LINEAR)
+        plot::Series_interpolation interpolation = plot::Series_interpolation::LINEAR,
+        std::vector<sample_t> reference = {})
     {
         plot::frame_layout_result_t layout;
         layout.usable_width  = k_width;
@@ -78,13 +80,20 @@ public:
         config.line_width_px        = width;
         config.snap_lines_to_pixels = snap;
 
-        auto series          = std::make_shared<plot::series_data_t>();
+        auto series          = std::make_shared<plot::rhi_series_data_t>();
         series->style        = plot::Display_style::LINE;
         series->color        = glm::vec4(1.0f);
         series->interpolation = interpolation;
         series->data_source = std::make_shared<plot::Vector_data_source<sample_t>>(std::move(samples));
         series->access = plot::make_access_policy<sample_t>(&sample_t::t, &sample_t::v).erase();
         std::map<int, std::shared_ptr<const plot::series_data_t>> series_map{{1, series}};
+        if (!reference.empty()) {
+            auto slow = std::make_shared<plot::series_data_t>(*series);
+            slow->data_source = std::make_shared<plot::Vector_data_source<sample_t>>(std::move(reference));
+            series->crossing_tint = plot::line_crossing_tint_t{
+                2, 0.011, glm::vec4(0, 1, 0, 1), glm::vec4(1, 0, 0, 1)};
+            series_map.emplace(2, std::move(slow));
+        }
         plot::Series_renderer renderer;
 
         auto* rhi = m_control.rhi();
@@ -206,6 +215,29 @@ bool test_visible_caps_and_step_corner(Line_frames& frames)
     return true;
 }
 
+bool test_directional_crossing_tints(Line_frames& frames)
+{
+    const std::vector<sample_t> fast{
+        {10'000'000, 40}, {20'000'000, 64}, {30'000'000, 40}, {40'000'000, 88},
+        {50'000'000, 64}, {60'000'000, 64}, {70'000'000, 40}, {90'000'000, 88}};
+    auto slow = fast;
+    for (auto& sample : slow) {
+        sample.v = 64;
+    }
+    const QImage image = frames.render(fast, 4.0, false, plot::Series_interpolation::LINEAR, slow);
+    TEST_ASSERT(!image.isNull(), "paired lines must be read back");
+    const QRgb rising = image.pixel(350, 64);
+    TEST_ASSERT(qGreen(rising) > 240 && qRed(rising) < 15, "green at the interpolated upward crossing");
+    const QRgb falling = image.pixel(600, 64);
+    TEST_ASSERT(qRed(falling) > 240 && qGreen(falling) < 15, "red at the end of equality before falling");
+    for (int x : {200, 335, 365, 500, 550, 800}) {
+        const QRgb base = image.pixel(x, 64);
+        TEST_ASSERT(qBlue(base) > 240, "retain ordinary strokes at touches, across gaps and beyond the tint");
+    }
+    TEST_ASSERT(qGreen(image.pixel(350, 52)) == 0, "the tint stays on the actual strokes");
+    return true;
+}
+
 bool test_sloped_vertical_and_invisible_segments(Line_frames& frames)
 {
     const QImage sloped = frames.render({{-10'000'000, 96.0f}, {110'000'000, 32.0f}}, 6.0);
@@ -246,11 +278,13 @@ int main(int argc, char** argv)
     int passed = 0;
     int failed = 0;
     const auto sparse_horizontal_segments = [&] { return test_sparse_horizontal_segments(frames); };
+    const auto directional_crossing_tints = [&] { return test_directional_crossing_tints(frames); };
     const auto visible_caps_and_step_corner = [&] { return test_visible_caps_and_step_corner(frames); };
     const auto sloped_vertical_and_invisible_segments = [&] {
         return test_sloped_vertical_and_invisible_segments(frames);
     };
     RUN_TEST(sparse_horizontal_segments);
+    RUN_TEST(directional_crossing_tints);
     RUN_TEST(visible_caps_and_step_corner);
     RUN_TEST(sloped_vertical_and_invisible_segments);
     std::cout << "Results: " << passed << " passed, " << failed << " failed\n";

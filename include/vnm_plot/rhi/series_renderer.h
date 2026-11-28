@@ -32,6 +32,7 @@ namespace detail {
 struct series_window_planner_state_t;
 struct Series_window_snapshot_cache;
 struct plot_render_feedback_t;
+struct line_tint_clip_t;
 
 // Copies the stack validity a completed pass produced into the render feedback
 // the plot widget applies. The Qt layer owns plot_render_feedback_t and defines
@@ -283,7 +284,8 @@ private:
         float                  point_diameter_px,
         bool                   stack_sum_overlay,
         std::vector<detail::builtin_segment_span_t>*
-                               out_segment_spans = nullptr);
+                               out_segment_spans = nullptr,
+        int                    tint_binding = 0);
 
     void rhi_record_series_primitive(
         const frame_context_t& ctx,
@@ -292,7 +294,8 @@ private:
         const sample_window_t& window,
         bool                   stack_sum_overlay,
         const std::vector<detail::builtin_segment_span_t>&
-                               segment_spans);
+                               segment_spans,
+        const detail::line_tint_clip_t* tint = nullptr);
 };
 
 } // namespace vnm::plot
