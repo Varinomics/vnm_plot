@@ -13,6 +13,7 @@
 #include <QSize>
 #include <rhi/qrhi.h>
 
+#include <array>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -3951,6 +3952,24 @@ bool test_per_series_stroke_minimum_respects_display_scale_and_user_width()
             const float expected = renderer.m_last_recorded_draw_series_ids[i] == 2
                 ? std::max(3.0f, configured) : configured;
             TEST_ASSERT(renderer.m_last_recorded_line_widths[i] == expected, "incorrect per-series stroke width");
+        }
+    }
+    // Render the same series on two display scales, including an explicitly
+    // sized diagnostic line that must stay in physical pixels.
+    auto physical = std::make_shared<plot::series_data_t>(*ordinary);
+    physical->line_width_px = 4.0f;
+    series.emplace(3, physical);
+    config.line_width_dip = 1.5;
+    for (const float scale : {1.0f, 2.0f}) {
+        ctx.pixels_per_dip = scale;
+        std::vector<layer_event_t> events;
+        TEST_ASSERT(rhi.render_layer_frame(renderer, ctx, series, events, error), error);
+        TEST_ASSERT(renderer.m_last_recorded_draw_series_ids.size() == 6, "each line must draw in main and preview");
+        const std::array expected{1.5f * scale, 2.0f * scale, 4.0f};
+        for (std::size_t i = 0; i < renderer.m_last_recorded_draw_series_ids.size(); ++i) {
+            const auto id = renderer.m_last_recorded_draw_series_ids[i];
+            TEST_ASSERT(renderer.m_last_recorded_line_widths[i] == expected.at(id - 1),
+                "data stroke must use the active frame scale and respect explicit physical widths");
         }
     }
     return true;
