@@ -3922,6 +3922,40 @@ bool test_stacked_sum_overlay_uses_top_geometry_and_theme()
     return true;
 }
 
+bool test_per_series_stroke_minimum_respects_display_scale_and_user_width()
+{
+    auto source = std::make_shared<Test_source>();
+    source->set_samples({{0LL, 1.0f}, {1'000'000'000LL, 2.0f}, {2'000'000'000LL, 1.0f}});
+    auto ordinary = make_line_plus_layer_series(source, {});
+    auto emphasized = std::make_shared<plot::series_data_t>(*ordinary);
+    emphasized->minimum_line_width_dip = 2.0f;
+    std::map<int, std::shared_ptr<const plot::series_data_t>> series{{1, ordinary}, {2, emphasized}};
+
+    Offscreen_rhi_fixture rhi;
+    std::string error;
+    TEST_ASSERT(rhi.initialize(error), error);
+    plot::Asset_loader assets;
+    plot::Test_series_renderer renderer;
+    renderer.initialize(assets);
+    plot::Plot_config config;
+    const auto layout = make_layout();
+    auto ctx = make_context(layout, config);
+    ctx.adjusted_preview_height = 40.0;
+    ctx.pixels_per_dip = 1.5f;
+    for (const float configured : {1.0f, 5.0f}) {
+        config.line_width_px = configured;
+        std::vector<layer_event_t> events;
+        TEST_ASSERT(rhi.render_layer_frame(renderer, ctx, series, events, error), error);
+        TEST_ASSERT(renderer.m_last_recorded_draw_series_ids.size() == 4, "each line must draw in main and preview");
+        for (std::size_t i = 0; i < renderer.m_last_recorded_draw_series_ids.size(); ++i) {
+            const float expected = renderer.m_last_recorded_draw_series_ids[i] == 2
+                ? std::max(3.0f, configured) : configured;
+            TEST_ASSERT(renderer.m_last_recorded_line_widths[i] == expected, "incorrect per-series stroke width");
+        }
+    }
+    return true;
+}
+
 bool test_line_geometry_reuses_and_rebuilds_after_area_only_change()
 {
     constexpr std::int64_t k_second_ns = 1'000'000'000LL;
@@ -4150,6 +4184,7 @@ int main()
     RUN_TEST(test_area_hover_respects_singleton_gaps_and_hold_forward);
     RUN_TEST(test_area_hover_matches_signed_stack_triangle_strip);
     RUN_TEST(test_stacked_sum_overlay_uses_top_geometry_and_theme);
+    RUN_TEST(test_per_series_stroke_minimum_respects_display_scale_and_user_width);
     RUN_TEST(test_line_geometry_reuses_and_rebuilds_after_area_only_change);
     RUN_TEST(test_custom_upload_reuse_invalidation);
     RUN_TEST(test_custom_stack_upload_reuse_invalidation);
