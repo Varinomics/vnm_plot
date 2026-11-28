@@ -416,6 +416,10 @@ Plot_frame_result Plot_frame_renderer::render(
     }
 
     auto& feedback = result.feedback;
+    if (win_w > 0 && win_h > 0) {
+        feedback.data_width_fraction  = layout_ptr->usable_width / win_w;
+        feedback.data_height_fraction = layout_ptr->usable_height / win_h;
+    }
     feedback.measured_vbar_width = vbar_width;
     feedback.v_min                = ctx.v0;
     feedback.v_max                = ctx.v1;

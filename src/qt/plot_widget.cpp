@@ -359,10 +359,29 @@ Plot_config Plot_widget::config() const
 
 void Plot_widget::reset_view_state()
 {
+    const bool had_view = rendered_view().has_value();
     invalidate_area_hover();
     m_rendered_v_range_valid = false;
     m_rendered_t_range_valid = false;
+    if (had_view) {
+        emit rendered_view_changed();
+    }
     update();
+}
+
+std::optional<Rendered_plot_view> Plot_widget::rendered_view() const
+{
+    if (!m_rendered_t_range_valid || !m_rendered_v_range_valid || m_rendered_v_min >= m_rendered_v_max ||
+        m_rendered_data_fraction.isEmpty() || width() <= 0.0 || height() <= 0.0)
+    {
+        return std::nullopt;
+    }
+    // The completed texture scales to the item, including between a resize
+    // and the first frame rendered at the new device resolution.
+    const QRectF rect(0.0, 0.0,
+        width() * m_rendered_data_fraction.width(), height() * m_rendered_data_fraction.height());
+    return Rendered_plot_view{m_rendered_t_min, m_rendered_t_max, m_rendered_v_min, m_rendered_v_max,
+                              rect, m_rendered_series_revision};
 }
 
 QVariant Plot_widget::hovered_series_id() const
@@ -994,9 +1013,12 @@ void Plot_widget::deliver_render_feedback(
 
 void Plot_widget::apply_render_feedback(detail::plot_render_feedback_t feedback)
 {
+    const auto previous_view = rendered_view();
     apply_vbar_width_target(feedback.measured_vbar_width, true);
     set_rendered_v_range(feedback.v_min, feedback.v_max);
     set_rendered_t_range(feedback.t_min, feedback.t_max);
+    m_rendered_data_fraction = QSizeF(feedback.data_width_fraction, feedback.data_height_fraction);
+    m_rendered_series_revision = feedback.series_revision;
 
     // Follow the displayed frame while the pointer moves, but never restore a
     // hit after exit or after the series/geometry that gave it meaning changed.
@@ -1006,17 +1028,18 @@ void Plot_widget::apply_render_feedback(detail::plot_render_feedback_t feedback)
         set_hovered_series_id(feedback.hovered_series_id);
     }
 
-    if (!feedback.stack_validity_ready) {
-        return;
+    if (feedback.stack_validity_ready) {
+        m_rendered_stack_t_min           = feedback.t_min;
+        m_rendered_stack_t_max           = feedback.t_max;
+        m_rendered_stack_available_t_min = feedback.t_available_min;
+        m_rendered_stack_available_t_max = feedback.t_available_max;
+        m_rendered_stack_series_revision = feedback.series_revision;
+        m_rendered_stack_validity = std::move(feedback.stack_validity);
+        m_rendered_stack_statuses = std::move(feedback.stack_statuses);
     }
-
-    m_rendered_stack_t_min           = feedback.t_min;
-    m_rendered_stack_t_max           = feedback.t_max;
-    m_rendered_stack_available_t_min = feedback.t_available_min;
-    m_rendered_stack_available_t_max = feedback.t_available_max;
-    m_rendered_stack_series_revision = feedback.series_revision;
-    m_rendered_stack_validity = std::move(feedback.stack_validity);
-    m_rendered_stack_statuses = std::move(feedback.stack_statuses);
+    if (rendered_view() != previous_view) {
+        emit rendered_view_changed();
+    }
 }
 
 double Plot_widget::update_dpi_scaling_factor()
@@ -1094,6 +1117,13 @@ void Plot_widget::observe_screen()
 
 void Plot_widget::handle_window_changed(QQuickWindow* window)
 {
+    // Queued feedback from the previous window no longer represents this item.
+    m_render_feedback_channel.reset();
+    const bool had_view = rendered_view().has_value();
+    m_rendered_data_fraction = {};
+    if (had_view) {
+        emit rendered_view_changed();
+    }
     clear_area_hover();
     QObject::disconnect(m_window_screen_connection);
     m_window_screen_connection = {};
@@ -2198,6 +2228,12 @@ void Plot_widget::geometryChange(const QRectF& newGeometry, const QRectF& oldGeo
     QQuickRhiItem::geometryChange(newGeometry, oldGeometry);
 
     if (newGeometry.size() != oldGeometry.size()) {
+        if (m_rendered_v_range_valid && m_rendered_v_min < m_rendered_v_max &&
+            m_rendered_t_range_valid && !m_rendered_data_fraction.isEmpty() &&
+            (!newGeometry.isEmpty() || !oldGeometry.isEmpty()))
+        {
+            emit rendered_view_changed();
+        }
         invalidate_area_hover();
         recalculate_preview_height();
         update();

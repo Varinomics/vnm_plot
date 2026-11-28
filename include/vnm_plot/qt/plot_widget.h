@@ -14,6 +14,7 @@
 #include <QPointer>
 #include <QPointF>
 #include <QQuickRhiItem>
+#include <QRectF>
 
 #include <QString>
 #include <QVariant>
@@ -52,6 +53,19 @@ struct Plot_view
     std::optional<std::pair<qint64, qint64>> t_available_range;
     std::optional<std::pair<float, float>>   v_range;
     std::optional<bool>                      v_auto;
+};
+
+// Main data viewport of a completed frame, in item-local logical coordinates.
+struct Rendered_plot_view
+{
+    qint64        t_min_ns;
+    qint64        t_max_ns;
+    float         v_min;
+    float         v_max;
+    QRectF        data_rect;
+    std::uint64_t series_revision;
+
+    bool operator==(const Rendered_plot_view&) const = default;
 };
 
 // -----------------------------------------------------------------------------
@@ -181,6 +195,8 @@ public:
     void set_t_range(qint64 t_min_ns, qint64 t_max_ns);
     void set_available_t_range(qint64 t_min_ns, qint64 t_max_ns);
     void set_view(const Plot_view& view);
+    // GUI thread. Empty until a frame supplies a usable time/value transform.
+    std::optional<Rendered_plot_view> rendered_view() const;
     // Optional shared time axis (non-owning). When set, this widget mirrors its values.
     Plot_time_axis* time_axis() const;
     void set_time_axis(Plot_time_axis* axis);
@@ -285,6 +301,7 @@ public:
 signals:
     void lcd_subpixel_order_changed();
     void t_limits_changed();
+    void rendered_view_changed();
 
     void v_limits_changed();
     void v_auto_changed();
@@ -390,6 +407,8 @@ private:
     qint64                        m_rendered_t_min = 0;
     qint64                        m_rendered_t_max = 1;
     bool                          m_rendered_t_range_valid = false;
+    QSizeF                        m_rendered_data_fraction;
+    std::uint64_t                 m_rendered_series_revision = 0;
     std::shared_ptr<detail::plot_render_feedback_channel_t>
                                    m_render_feedback_channel;
     QMetaObject::Connection        m_render_feedback_completion_connection;

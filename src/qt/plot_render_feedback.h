@@ -15,6 +15,8 @@ namespace vnm::plot::detail {
 
 struct plot_render_feedback_t
 {
+    double                 data_width_fraction  = 0.0;
+    double                 data_height_fraction = 0.0;
     double                 measured_vbar_width = 0.0;
     float                  v_min                = 0.0f;
     float                  v_max                = 1.0f;
