@@ -4,10 +4,12 @@
 // Per-frame QRhi render state passed across RHI renderers and custom layers.
 
 #include <vnm_plot/core/lcd.h>
+#include <vnm_plot/core/plot_config.h>
 #include <vnm_plot/core/types.h>
 
 #include <glm/mat4x4.hpp>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 
@@ -54,6 +56,20 @@ struct frame_context_t
     lcd_subpixel_order_t lcd_subpixel_order = lcd_subpixel_order_t::NONE;
 
     const Plot_config*         config = nullptr;
+
+    float data_line_width_px(const series_data_t* series = nullptr) const
+    {
+        if (series && series->line_width_px) {
+            return *series->line_width_px;
+        }
+        float base = 1.0f;
+        if (config) {
+            base = config->line_width_dip
+                ? static_cast<float>(*config->line_width_dip) * pixels_per_dip
+                : static_cast<float>(config->line_width_px);
+        }
+        return series ? std::max(base, series->minimum_line_width_dip * pixels_per_dip) : base;
+    }
 
     // Optional main-plot area hover in render-target pixels, from the top left.
     std::optional<glm::dvec2>   area_hover_position;

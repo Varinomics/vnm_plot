@@ -961,6 +961,8 @@ struct series_data_t
     glm::vec4                          color                 = glm::vec4(0.16f, 0.45f, 0.64f, 1.0f);
     // A declared minimum for this series' line stroke in logical pixels.
     float                              minimum_line_width_dip = 0.0f;
+    // An explicit physical stroke, independent of display scale and the plot preference.
+    std::optional<float>               line_width_px;
     std::string                        series_label;
     // Non-zero values opt ordinary series into one cumulative stack. Zero
     // preserves independent rendering. Members are ordered bottom-to-top by

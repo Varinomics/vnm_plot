@@ -182,6 +182,9 @@ struct Plot_config
     bool                                       snap_lines_to_pixels = false;
     // Line width in pixels (may be clamped by the driver).
     double                                     line_width_px = 1.0;
+    // When supplied, resolve the ordinary data stroke against the current
+    // frame's render-target pixels per logical pixel.
+    std::optional<double>                      line_width_dip;
     // Dot diameter in pixels for DOTS rendering. The shader floors at 1 px,
     // so values below 1.0 still render as a 1-pixel dot.
     double                                     point_diameter_px = 1.0;
