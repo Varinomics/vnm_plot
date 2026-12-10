@@ -288,8 +288,9 @@ Item {
         anchors.fill: parent
         anchors.bottomMargin: plot_widget.reserved_height
         anchors.rightMargin: plot_widget.vbar_width_qml
-        renderTarget: Canvas.FramebufferObject
-        renderStrategy: Canvas.Threaded
+        renderTarget: Qt.platform.os === "wasm" ? Canvas.Image : Canvas.FramebufferObject
+        // A single-threaded Qt WebAssembly build has no worker to paint the indicator.
+        renderStrategy: Qt.platform.os === "wasm" ? Canvas.Immediate : Canvas.Threaded
         z: 100
 
         onPaint: {
